@@ -468,10 +468,19 @@ export function saveGameData(data: SaveDataV1): void {
     };
     const serialized = JSON.stringify(payload);
     const previousRaw = localStorage.getItem(STORAGE_KEY);
+    const existingBackupRaw = localStorage.getItem(BACKUP_STORAGE_KEY);
+    const existingBackupKind = parseStoredSave(existingBackupRaw).kind;
     localStorage.setItem(STORAGE_KEY, serialized);
     const previousKind = parseStoredSave(previousRaw).kind;
-    if (previousKind === 'valid' || previousKind === 'degraded') {
-      try { localStorage.setItem(BACKUP_STORAGE_KEY, previousRaw as string); } catch { /* Best effort. */ }
+    if (existingBackupKind === 'incompatible') {
+      // A backup from a newer game version is never replaced by this version.
+    } else {
+      if (existingBackupKind === 'corrupt' && existingBackupRaw) {
+        try { localStorage.setItem(BACKUP_QUARANTINE_STORAGE_KEY, existingBackupRaw); } catch { /* Preserve where possible. */ }
+      }
+      if (previousKind === 'valid' || previousKind === 'degraded') {
+        try { localStorage.setItem(BACKUP_STORAGE_KEY, previousRaw as string); } catch { /* Best effort. */ }
+      }
     }
   } catch {
     // Ignore storage quota errors gracefully.
