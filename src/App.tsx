@@ -927,6 +927,21 @@ export default function App() {
     }
   };
 
+  // A terminal snapshot can be restored after the browser closed during the
+  // victory/defeat presentation delay. Resume its outcome exactly once.
+  useEffect(() => {
+    if (
+      screen === 'COMBAT' &&
+      combat &&
+      (combat.phase === 'VICTORY' || combat.phase === 'DEFEAT') &&
+      !isResolvingTurn
+    ) {
+      processCombatResult(combat, combat, false);
+    }
+    // processCombatResult is intentionally invoked only on this transition guard.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, combat?.phase, isResolvingTurn]);
+
   const handlePlayCard = (cardUid: string, targetUid: string | null) => {
     if (!combat || !save.activeRun || isResolvingTurn) return;
     audioEngine.play('card');
