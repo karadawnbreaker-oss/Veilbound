@@ -798,6 +798,11 @@ export default function App() {
         reward,
       });
       if (!resolvedRun) return;
+      const slainLegendaryIds = nextCombat.enemies.filter((enemy) => enemy.role === 'legendary').map((enemy) => enemy.defId);
+      const slainLeaderIds = nextCombat.enemies
+        .filter((enemy) => enemy.role === 'leader' || enemy.role === 'boss')
+        .map((enemy) => enemy.defId);
+      const slainSecretIds = nextCombat.enemies.filter((enemy) => enemy.role === 'secret_boss').map((enemy) => enemy.defId);
 
       scheduleCombatTimer(() => {
         if (rewardTransitionsRef.current.has(victoryTransitionKey)) return;
