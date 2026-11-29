@@ -122,7 +122,7 @@ function collectDiscoveredCardIdsFromSave(saveState: SaveDataV1): string[] {
 
 export default function App() {
   const [save, setSave] = useState<SaveDataV1>(() => loadSaveData());
-  const [saveLoadWarning] = useState<string | null>(() => getSaveLoadWarning());
+  const [saveLoadWarning, setSaveLoadWarning] = useState<string | null>(() => getSaveLoadWarning());
   const [screen, setScreen] = useState<ScreenId>('MAIN_MENU');
   const [combat, setCombat] = useState<CombatState | null>(null);
   const [runEndSummary, setRunEndSummary] = useState<{
@@ -284,6 +284,7 @@ export default function App() {
     setIsResolvingTurn(false);
     setTurnStepLabel(null);
     const fresh = resetAllSaveData();
+    setSaveLoadWarning(null);
     setSave(fresh);
     setCombat(null);
     setScreen('MAIN_MENU');
