@@ -273,6 +273,7 @@ describe('reward resolution idempotency', () => {
     saveGameData(save);
 
     const reloaded = loadSaveData();
+    assert.ok(reloaded.activeRun, getSaveLoadWarning() ?? 'Reward run failed save validation');
     const afterCard = claimRewardCard(reloaded.activeRun!, card);
     const afterRelic = claimRewardRelic(afterCard);
     saveGameData({ ...reloaded, activeRun: afterRelic });
