@@ -367,6 +367,18 @@ describe('save schema validation and preservation', () => {
     assert.equal(loaded.activeRun.currentScreen, 'COMBAT');
   });
 
+  it('does not overwrite a future-version backup behind a damaged primary', () => {
+    const current = { ...createDefaultSaveData(), soulShards: 88, activeRun: { runId: 'damaged' } };
+    const futureBackup = JSON.stringify({ ...createDefaultSaveData(), version: 3, futureField: true });
+    storage.setItem('veilbound_ashen_crown_save', JSON.stringify(current));
+    storage.setItem('veilbound_ashen_crown_save_backup', futureBackup);
+    const loaded = loadSaveData();
+    assert.equal(loaded.soulShards, 88);
+    assert.match(getSaveLoadWarning() ?? '', /backup uses unsupported save version 3/i);
+    saveGameData(loaded);
+    assert.equal(storage.getItem('veilbound_ashen_crown_save_backup'), futureBackup);
+  });
+
   it('refuses to downgrade or overwrite a future-version primary save', () => {
     const future = JSON.stringify({ ...createDefaultSaveData(), version: 2, futureField: { value: 99 } });
     const backup = JSON.stringify(createDefaultSaveData());
