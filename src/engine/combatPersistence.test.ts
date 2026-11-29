@@ -90,6 +90,28 @@ describe('combat resolution invariants', () => {
     assert.equal(next.phase, 'PLAYER_TURN');
   });
 
+  it('applies a debuff and expires one stack after the enemy turn', () => {
+    const { run, combat } = createCombat();
+    const gaze = createCardInstance('weaken_gaze');
+    const state = {
+      ...combat,
+      hand: [gaze],
+      energy: 3,
+      selectedEnemyUid: combat.enemies[0].uid,
+    };
+    const applied = playCardFromHand(state, gaze.uid, state.selectedEnemyUid, run);
+    assert.equal(applied.enemies[0].statuses.weak, 2);
+    const afterTurn = endPlayerTurn(applied, run);
+    assert.equal(afterTurn.enemies[0].statuses.weak, 1);
+  });
+
+  it('uses player block to absorb incoming enemy damage', () => {
+    const { run, combat } = createCombat();
+    const state = { ...combat, playerBlock: 10 };
+    const next = endPlayerTurn(state, run);
+    assert.equal(next.playerHp, combat.playerHp);
+  });
+
   it('ticks enemy statuses after the enemy action', () => {
     const { run, combat } = createCombat();
     const state = {
