@@ -331,6 +331,7 @@ function migrateAndSanitize(raw: Record<string, any>): SaveDataV1 {
 type StoredSaveResult =
   | { kind: 'empty' }
   | { kind: 'valid'; data: SaveDataV1 }
+  | { kind: 'degraded'; data: SaveDataV1 }
   | { kind: 'corrupt' }
   | { kind: 'incompatible'; version: number };
 
@@ -349,7 +350,7 @@ function parseStoredSave(raw: string | null): StoredSaveResult {
       (parsed.activeRun != null && data.activeRun === null) ||
       (isRecord(parsed.activeRun) && parsed.activeRun.activeCombatState !== undefined &&
         data.activeRun?.activeCombatState === undefined)
-    ) return { kind: 'corrupt' };
+    ) return { kind: 'degraded', data };
     return { kind: 'valid', data };
   } catch {
     return { kind: 'corrupt' };
@@ -364,6 +365,16 @@ export function loadSaveData(): SaveDataV1 {
     const raw = localStorage.getItem(STORAGE_KEY);
     const primary = parseStoredSave(raw);
     if (primary.kind === 'valid') return primary.data;
+    if (primary.kind === 'degraded') {
+      const backupRaw = localStorage.getItem(BACKUP_STORAGE_KEY);
+      const backup = parseStoredSave(backupRaw);
+      if (backup.kind === 'valid' && backupRaw) {
+        try { localStorage.setItem(STORAGE_KEY, backupRaw); } catch { /* Recovery remains in memory. */ }
+        saveLoadWarning = 'The main save contained a damaged expedition. Your last valid backup has been restored.';
+        return backup.data;
+      }
+      return primary.data;
+    }
 
     if (primary.kind === 'incompatible') {
       incompatiblePrimarySave = true;
@@ -412,7 +423,8 @@ export function saveGameData(data: SaveDataV1): void {
     const serialized = JSON.stringify(payload);
     const previousRaw = localStorage.getItem(STORAGE_KEY);
     localStorage.setItem(STORAGE_KEY, serialized);
-    if (parseStoredSave(previousRaw).kind === 'valid') {
+    const previousKind = parseStoredSave(previousRaw).kind;
+    if (previousKind === 'valid' || previousKind === 'degraded') {
       try { localStorage.setItem(BACKUP_STORAGE_KEY, previousRaw as string); } catch { /* Best effort. */ }
     }
   } catch {
