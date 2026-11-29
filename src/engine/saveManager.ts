@@ -15,6 +15,7 @@ import type {
 
 const STORAGE_KEY = 'veilbound_ashen_crown_save';
 const BACKUP_STORAGE_KEY = `${STORAGE_KEY}_backup`;
+const QUARANTINE_STORAGE_KEY = `${STORAGE_KEY}_recovery`;
 export const CURRENT_SAVE_VERSION = 1;
 
 const ALL_FACTIONS: FactionId[] = [
@@ -417,9 +418,12 @@ export function loadSaveData(): SaveDataV1 {
     const backupRaw = localStorage.getItem(BACKUP_STORAGE_KEY);
     const backup = parseStoredSave(backupRaw);
     if (backup.kind === 'valid' && backupRaw) {
+      if (primary.kind === 'corrupt' && raw) {
+        try { localStorage.setItem(QUARANTINE_STORAGE_KEY, raw); } catch { /* Preserve recovery in memory if possible. */ }
+      }
       try { localStorage.setItem(STORAGE_KEY, backupRaw); } catch { /* Recovery remains in memory. */ }
       saveLoadWarning = primary.kind === 'corrupt'
-        ? 'The main save was damaged. Your last valid backup has been restored.'
+        ? 'The main save was damaged. Your last valid backup has been restored, and the damaged file was preserved separately.'
         : 'The main save was missing. Your last valid backup has been restored.';
       return backup.data;
     }
@@ -476,6 +480,7 @@ export function resetAllSaveData(): SaveDataV1 {
   try {
     localStorage.removeItem(STORAGE_KEY);
     localStorage.removeItem(BACKUP_STORAGE_KEY);
+    localStorage.removeItem(QUARANTINE_STORAGE_KEY);
   } catch {
     // Storage may be unavailable (for example, private browsing restrictions).
   }
