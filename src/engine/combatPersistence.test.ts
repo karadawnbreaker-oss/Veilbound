@@ -261,6 +261,31 @@ describe('reward resolution idempotency', () => {
     assert.equal(advancePastCombatReward(advanced!), null);
   });
 
+  it('persists reward collection flags and the claimed card across a reload', () => {
+    const { run } = createCombat();
+    const card = createCardInstance('strike');
+    const rewardRun: RunState = {
+      ...run, currentScreen: 'REWARD',
+      activeReward: { gold: 0, shards: 0, cardChoices: [card], cardPicked: false, relicPicked: false, relicId: 'pale_compass' },
+    };
+    const save = createDefaultSaveData();
+    save.activeRun = rewardRun;
+    saveGameData(save);
+
+    const reloaded = loadSaveData();
+    const afterCard = claimRewardCard(reloaded.activeRun!, card);
+    const afterRelic = claimRewardRelic(afterCard);
+    saveGameData({ ...reloaded, activeRun: afterRelic });
+
+    const resumed = loadSaveData().activeRun!;
+    assert.equal(resumed.deck.length, run.deck.length + 1);
+    assert.equal(resumed.relics.filter((id) => id === 'pale_compass').length, 1);
+    assert.equal(resumed.activeReward?.cardPicked, true);
+    assert.equal(resumed.activeReward?.relicPicked, true);
+    assert.equal(claimRewardCard(resumed, card).deck.length, resumed.deck.length);
+    assert.equal(claimRewardRelic(resumed).relics.length, resumed.relics.length);
+  });
+
   it('finalizes a boss reward once and cannot bank its shards twice', () => {
     const { run } = createCombat();
     const save = createDefaultSaveData();
@@ -304,6 +329,20 @@ describe('save schema validation and preservation', () => {
     assert.equal(loaded.soulShards, 77);
     assert.equal(loaded.activeRun, null);
     assert.match(getSaveLoadWarning() ?? '', /expedition was damaged/i);
+  });
+
+  it('uses the last valid backup when the primary expedition payload is damaged', () => {
+    const backup = createDefaultSaveData();
+    backup.soulShards = 66;
+    storage.setItem('veilbound_ashen_crown_save_backup', JSON.stringify(backup));
+    storage.setItem('veilbound_ashen_crown_save', JSON.stringify({
+      ...createDefaultSaveData(), soulShards: 99,
+      activeRun: { runId: 'damaged-run', hp: 10, map: null },
+    }));
+    const loaded = loadSaveData();
+    assert.equal(loaded.soulShards, 66);
+    assert.equal(loaded.activeRun, null);
+    assert.match(getSaveLoadWarning() ?? '', /backup has been restored/i);
   });
 
   it('discards an invalid combat snapshot but keeps a valid expedition', () => {
