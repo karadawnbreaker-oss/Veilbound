@@ -162,7 +162,7 @@ describe('save recovery and active combat persistence', () => {
       enemies: combat.enemies.map((enemy) => ({ ...enemy, hp: 9, statuses: { burn: 3 } })),
     };
     const save = createDefaultSaveData();
-    save.activeRun = { ...run, currentScreen: 'COMBAT', activeCombatState: snapshot };
+    save.activeRun = { ...run, currentScreen: 'COMBAT', activeCombatEncounterIds: ['ash_stalker'], activeCombatState: snapshot };
     saveGameData(save);
     const loaded = loadSaveData();
     assert.equal(loaded.activeRun?.activeCombatState?.turn, 4);
