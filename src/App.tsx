@@ -137,6 +137,7 @@ export default function App() {
   const [turnStepLabel, setTurnStepLabel] = useState<string | null>(null);
   const combatTimersRef = useRef<number[]>([]);
   const rewardTransitionsRef = useRef<Set<string>>(new Set());
+  const combatTerminalTransitionsRef = useRef<Set<string>>(new Set());
 
   const clearCombatTimers = useCallback(() => {
     for (const id of combatTimersRef.current) {
@@ -385,6 +386,10 @@ export default function App() {
     seed?: string,
     contractId?: string
   ) => {
+    clearCombatTimers();
+    setIsResolvingTurn(false);
+    setTurnStepLabel(null);
+    setCombat(null);
     audioEngine.play('click');
     const { nextSave } = startNewRun(save, characterId, regionId, difficulty, seed, contractId);
     persistSave(nextSave);
@@ -755,6 +760,9 @@ export default function App() {
     const persistedCombat: CombatState = { ...nextCombat, pendingVisualEvents: [] };
 
     if (nextCombat.phase === 'VICTORY' || nextCombat.phase === 'DEFEAT') {
+      const terminalKey = `${run.runId}:${run.nodesCleared}:${run.enemiesDefeated}:${nextCombat.phase}`;
+      if (combatTerminalTransitionsRef.current.has(terminalKey)) return;
+      combatTerminalTransitionsRef.current.add(terminalKey);
       // Persist terminal state before the presentation delay. If the tab closes here,
       // resume can finish the outcome instead of restarting the encounter.
       persistSave({ ...save, activeRun: { ...run, hp: nextCombat.playerHp, activeCombatState: persistedCombat } });
