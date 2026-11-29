@@ -210,6 +210,7 @@ function isValidActiveRun(value: unknown): value is import('../types/game').RunS
 
 let saveLoadWarning: string | null = null;
 let incompatiblePrimarySave = false;
+let protectedCorruptSave = false;
 
 export function getSaveLoadWarning(): string | null {
   return saveLoadWarning;
@@ -350,6 +351,7 @@ function parseStoredSave(raw: string | null): StoredSaveResult {
 export function loadSaveData(): SaveDataV1 {
   saveLoadWarning = null;
   incompatiblePrimarySave = false;
+  protectedCorruptSave = false;
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     const primary = parseStoredSave(raw);
@@ -372,6 +374,7 @@ export function loadSaveData(): SaveDataV1 {
     }
     if (backup.kind === 'incompatible') {
       incompatiblePrimarySave = true;
+      protectedCorruptSave = true;
       saveLoadWarning = `The available backup uses unsupported save version ${backup.version}. Both stored files have been left untouched.`;
       return createDefaultSaveData();
     }
@@ -381,6 +384,7 @@ export function loadSaveData(): SaveDataV1 {
       saveGameData(fresh);
       return fresh;
     }
+    protectedCorruptSave = primary.kind === 'corrupt';
     saveLoadWarning = 'The save files could not be read. They have been left untouched; a fresh session is available, but existing data may be recoverable.';
     return createDefaultSaveData();
   } catch {
@@ -390,7 +394,7 @@ export function loadSaveData(): SaveDataV1 {
 }
 
 export function saveGameData(data: SaveDataV1): void {
-  if (incompatiblePrimarySave) return;
+  if (incompatiblePrimarySave || protectedCorruptSave) return;
   try {
     const payload: SaveDataV1 = {
       ...data,
@@ -410,6 +414,7 @@ export function saveGameData(data: SaveDataV1): void {
 
 export function resetAllSaveData(): SaveDataV1 {
   incompatiblePrimarySave = false;
+  protectedCorruptSave = false;
   saveLoadWarning = null;
   const fresh = createDefaultSaveData();
 
