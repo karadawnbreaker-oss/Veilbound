@@ -1,4 +1,5 @@
 import { revealHiddenMapNodes } from './mapGenerator';
+import { DIFFICULTIES } from '../data/regions';
 import { finalizeRunOutcome } from './runManager';
 import type { CardInstance, CombatEnemy, RewardState, RunState, SaveDataV1 } from '../types/game';
 
@@ -92,7 +93,7 @@ export function advancePastCombatReward(run: RunState): RunState | null {
 export function finalizeBossReward(save: SaveDataV1): { save: SaveDataV1; run: RunState; bankedShards: number } | null {
   const run = save.activeRun;
   if (!run || run.currentScreen !== 'REWARD' || !run.activeReward?.isBossReward) return null;
-  const diffMult = run.difficulty === 'eclipse' ? 2 : run.difficulty === 'penance' ? 1.5 : 1;
+  const diffMult = DIFFICULTIES.find((difficulty) => difficulty.id === run.difficulty)?.shardMultiplier ?? 1;
   const bankedShards = run.earnedShards + Math.round(35 * diffMult);
   return { save: finalizeRunOutcome(save, run, true), run, bankedShards };
 }
