@@ -409,6 +409,8 @@ export function saveGameData(data: SaveDataV1): void {
 }
 
 export function resetAllSaveData(): SaveDataV1 {
+  incompatiblePrimarySave = false;
+  saveLoadWarning = null;
   const fresh = createDefaultSaveData();
 
   // A deliberate full reset must remove the previous recovery point as well.
