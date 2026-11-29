@@ -344,7 +344,13 @@ function parseStoredSave(raw: string | null): StoredSaveResult {
     if (parsed.version !== CURRENT_SAVE_VERSION) {
       return { kind: 'incompatible', version: parsed.version };
     }
-    return { kind: 'valid', data: migrateAndSanitize(parsed) };
+    const data = migrateAndSanitize(parsed);
+    if (
+      (parsed.activeRun != null && data.activeRun === null) ||
+      (isRecord(parsed.activeRun) && parsed.activeRun.activeCombatState !== undefined &&
+        data.activeRun?.activeCombatState === undefined)
+    ) return { kind: 'corrupt' };
+    return { kind: 'valid', data };
   } catch {
     return { kind: 'corrupt' };
   }
