@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { initializeCombat, endPlayerTurn, playCardFromHand } from './combatEngine';
-import { createDefaultSaveData, loadSaveData, resetAllSaveData, saveGameData } from './saveManager';
+import { createDefaultSaveData, getSaveLoadWarning, loadSaveData, resetAllSaveData, saveGameData } from './saveManager';
+import { advancePastCombatReward, claimRewardCard, claimRewardRelic, finalizeBossReward, resolveCombatVictory, skipRewardCard } from './rewardResolution';
 import { createCardInstance, startNewRun } from './runManager';
 import type { RunState } from '../types/game';
 
@@ -187,5 +188,166 @@ describe('save recovery and active combat persistence', () => {
     resetAllSaveData();
     storage.setItem('veilbound_ashen_crown_save', '{broken json');
     assert.equal(loadSaveData().soulShards, 20);
+  });
+});
+
+
+describe('reward resolution idempotency', () => {
+  it('converts one victory into one reward grant and rejects a repeated encounter resolution', () => {
+    const { run, combat } = createCombat();
+    const reward = {
+      gold: 31, shards: 5, cardChoices: [createCardInstance('strike')],
+      cardPicked: false, relicPicked: true,
+    };
+    const combatRun: RunState = { ...run, currentScreen: 'COMBAT' };
+    const first = resolveCombatVictory(combatRun, {
+      playerHp: combat.playerHp, turn: combat.turn, enemies: combat.enemies,
+      isElite: false, reward,
+    });
+    assert.ok(first);
+    assert.equal(first.gold, run.gold + reward.gold);
+    assert.equal(first.earnedShards, run.earnedShards + reward.shards);
+    assert.equal(first.enemiesDefeated, run.enemiesDefeated + combat.enemies.length);
+    assert.equal(first.currentScreen, 'REWARD');
+    assert.equal(resolveCombatVictory(first, {
+      playerHp: combat.playerHp, turn: combat.turn, enemies: combat.enemies,
+      isElite: false, reward,
+    }), null);
+  });
+
+  it('grants a selected reward card only once', () => {
+    const { run } = createCombat();
+    const card = createCardInstance('strike');
+    const rewardRun: RunState = {
+      ...run, currentScreen: 'REWARD',
+      activeReward: { gold: 0, shards: 0, cardChoices: [card], cardPicked: false, relicPicked: true },
+    };
+    const once = claimRewardCard(rewardRun, card);
+    const twice = claimRewardCard(once, card);
+    assert.equal(once.deck.length, run.deck.length + 1);
+    assert.equal(twice.deck.length, once.deck.length);
+    assert.equal(twice.activeReward?.cardPicked, true);
+  });
+
+  it('grants a relic and its associated bonus gold only once', () => {
+    const { run } = createCombat();
+    const rewardRun: RunState = {
+      ...run, currentScreen: 'REWARD',
+      activeReward: {
+        gold: 0, shards: 0, cardChoices: [], cardPicked: true,
+        relicPicked: false, relicId: 'cartographers_astrolabe',
+      },
+    };
+    const once = claimRewardRelic(rewardRun);
+    const twice = claimRewardRelic(once);
+    assert.equal(once.gold, run.gold + 15);
+    assert.equal(once.relics.filter((id) => id === 'cartographers_astrolabe').length, 1);
+    assert.equal(twice.gold, once.gold);
+    assert.equal(twice.relics.length, once.relics.length);
+  });
+
+  it('grants skip gold only once and advances a normal reward only once', () => {
+    const { run } = createCombat();
+    const rewardRun: RunState = {
+      ...run, currentScreen: 'REWARD',
+      activeReward: { gold: 0, shards: 0, cardChoices: [], cardPicked: false, relicPicked: true },
+    };
+    const once = skipRewardCard(rewardRun);
+    const twice = skipRewardCard(once);
+    assert.equal(once.gold, run.gold + 15);
+    assert.equal(twice.gold, once.gold);
+    const advanced = advancePastCombatReward(once);
+    assert.equal(advanced?.currentScreen, 'EXPEDITION_MAP');
+    assert.equal(advancePastCombatReward(advanced!), null);
+  });
+
+  it('finalizes a boss reward once and cannot bank its shards twice', () => {
+    const { run } = createCombat();
+    const save = createDefaultSaveData();
+    const bossRun: RunState = {
+      ...run, currentScreen: 'REWARD',
+      activeReward: { gold: 0, shards: 0, cardChoices: [], cardPicked: true, relicPicked: true, isBossReward: true },
+    };
+    save.activeRun = bossRun;
+    const first = finalizeBossReward(save);
+    assert.ok(first);
+    assert.equal(first.save.activeRun, null);
+    assert.equal(first.save.totalVictories, save.totalVictories + 1);
+    assert.equal(finalizeBossReward(first.save), null);
+  });
+});
+
+describe('save schema validation and preservation', () => {
+  it('sanitizes missing optional properties and invalid primitive collections safely', () => {
+    const raw = {
+      version: 1, soulShards: -40, settings: 'bad', characterProgress: [],
+      unlockedRegions: [null, 'ashen_marches'], discoveredEnemies: 'not-an-array',
+      worldState: null, activeRun: null, totalRuns: 'many', totalVictories: -2,
+    };
+    storage.setItem('veilbound_ashen_crown_save', JSON.stringify(raw));
+    const loaded = loadSaveData();
+    assert.equal(loaded.soulShards, 20);
+    assert.equal(loaded.settings.masterVolume, 0.75);
+    assert.deepEqual(loaded.discoveredEnemies, []);
+    assert.equal(loaded.totalRuns, 0);
+    assert.equal(loaded.totalVictories, 0);
+    assert.ok(loaded.unlockedRegions.includes('ashen_marches'));
+  });
+
+  it('drops an invalid run while preserving permanent progression', () => {
+    const save = createDefaultSaveData();
+    save.soulShards = 77;
+    storage.setItem('veilbound_ashen_crown_save', JSON.stringify({
+      ...save, activeRun: { runId: 'partial', hp: 'high', map: [] },
+    }));
+    const loaded = loadSaveData();
+    assert.equal(loaded.soulShards, 77);
+    assert.equal(loaded.activeRun, null);
+    assert.match(getSaveLoadWarning() ?? '', /expedition was damaged/i);
+  });
+
+  it('discards an invalid combat snapshot but keeps a valid expedition', () => {
+    const { run } = createCombat();
+    const save = createDefaultSaveData();
+    save.activeRun = {
+      ...run, currentScreen: 'COMBAT', activeCombatEncounterIds: ['ash_stalker'],
+      activeCombatState: { phase: 'PLAYER_TURN', hand: 'not-an-array' } as unknown as RunState['activeCombatState'],
+    };
+    storage.setItem('veilbound_ashen_crown_save', JSON.stringify(save));
+    const loaded = loadSaveData();
+    assert.ok(loaded.activeRun);
+    assert.equal(loaded.activeRun.activeCombatState, undefined);
+    assert.equal(loaded.activeRun.currentScreen, 'COMBAT');
+  });
+
+  it('refuses to downgrade or overwrite a future-version primary save', () => {
+    const future = JSON.stringify({ ...createDefaultSaveData(), version: 2, futureField: { value: 99 } });
+    const backup = JSON.stringify(createDefaultSaveData());
+    storage.setItem('veilbound_ashen_crown_save', future);
+    storage.setItem('veilbound_ashen_crown_save_backup', backup);
+    const loaded = loadSaveData();
+    assert.equal(loaded.version, 1);
+    assert.equal(storage.getItem('veilbound_ashen_crown_save'), future);
+    assert.match(getSaveLoadWarning() ?? '', /version 2/i);
+    saveGameData(loaded);
+    assert.equal(storage.getItem('veilbound_ashen_crown_save'), future);
+  });
+
+  it('does not overwrite corrupt primary data when no valid backup exists', () => {
+    const corrupt = '{partial write';
+    storage.setItem('veilbound_ashen_crown_save', corrupt);
+    assert.equal(loadSaveData().version, 1);
+    saveGameData(createDefaultSaveData());
+    assert.equal(storage.getItem('veilbound_ashen_crown_save'), corrupt);
+    assert.match(getSaveLoadWarning() ?? '', /left untouched/i);
+  });
+
+  it('preserves the intentional reset behavior after an incompatible save is detected', () => {
+    storage.setItem('veilbound_ashen_crown_save', JSON.stringify({ version: 99 }));
+    loadSaveData();
+    const fresh = resetAllSaveData();
+    assert.equal(fresh.soulShards, 20);
+    assert.equal(loadSaveData().soulShards, 20);
+    assert.equal(JSON.parse(storage.getItem('veilbound_ashen_crown_save')!).version, 1);
   });
 });
