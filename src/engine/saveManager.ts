@@ -16,6 +16,7 @@ import type {
 const STORAGE_KEY = 'veilbound_ashen_crown_save';
 const BACKUP_STORAGE_KEY = `${STORAGE_KEY}_backup`;
 const QUARANTINE_STORAGE_KEY = `${STORAGE_KEY}_recovery`;
+const BACKUP_QUARANTINE_STORAGE_KEY = `${STORAGE_KEY}_backup_recovery`;
 export const CURRENT_SAVE_VERSION = 1;
 
 const ALL_FACTIONS: FactionId[] = [
@@ -406,6 +407,15 @@ export function loadSaveData(): SaveDataV1 {
         saveLoadWarning = 'The main save contained a damaged expedition. Your last valid backup is being used; the original file has been preserved until the next successful save.';
         return backup.data;
       }
+      if (backup.kind === 'incompatible') {
+        incompatiblePrimarySave = true;
+        protectedCorruptSave = true;
+        saveLoadWarning = `The backup uses unsupported save version ${backup.version}. Both files have been preserved and saving is paused until a deliberate reset.`;
+        return primary.data;
+      }
+      if (backup.kind === 'corrupt' && backupRaw) {
+        try { localStorage.setItem(BACKUP_QUARANTINE_STORAGE_KEY, backupRaw); } catch { /* Keep the damaged backup untouched if possible. */ }
+      }
       return primary.data;
     }
 
@@ -481,6 +491,7 @@ export function resetAllSaveData(): SaveDataV1 {
     localStorage.removeItem(STORAGE_KEY);
     localStorage.removeItem(BACKUP_STORAGE_KEY);
     localStorage.removeItem(QUARANTINE_STORAGE_KEY);
+    localStorage.removeItem(BACKUP_QUARANTINE_STORAGE_KEY);
   } catch {
     // Storage may be unavailable (for example, private browsing restrictions).
   }
