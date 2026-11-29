@@ -163,7 +163,8 @@ function isValidActiveRun(value: unknown): value is import('../types/game').RunS
   ];
   if (
     typeof run.runId !== 'string' || typeof run.seed !== 'string' ||
-    typeof run.characterId !== 'string' || typeof run.regionId !== 'string' ||
+    !CHARACTERS.some((character) => character.id === run.characterId) ||
+    !REGIONS.some((region) => region.id === run.regionId) ||
     !['standard', 'penance', 'eclipse'].includes(run.difficulty) ||
     !Number.isFinite(run.hp) || !Number.isFinite(run.maxHp) ||
     run.maxHp <= 0 || run.hp < 0 || run.hp > run.maxHp ||
@@ -200,12 +201,36 @@ function isValidActiveRun(value: unknown): value is import('../types/game').RunS
   if (run.activeReward !== undefined) {
     const reward = run.activeReward;
     if (!isRecord(reward) || !Array.isArray(reward.cardChoices) ||
+        !reward.cardChoices.every((card: unknown) => isRecord(card) &&
+          typeof card.uid === 'string' && typeof card.defId === 'string' && typeof card.upgraded === 'boolean') ||
         !Number.isFinite(reward.gold) || reward.gold < 0 ||
         !Number.isFinite(reward.shards) || reward.shards < 0 ||
-        typeof reward.cardPicked !== 'boolean' || typeof reward.relicPicked !== 'boolean') {
+        typeof reward.cardPicked !== 'boolean' || typeof reward.relicPicked !== 'boolean' ||
+        (reward.relicId !== undefined && typeof reward.relicId !== 'string')) {
       run.activeReward = undefined;
       if (run.currentScreen === 'REWARD') run.currentScreen = 'EXPEDITION_MAP';
     }
+  }
+  if (run.currentScreen === 'SHOP' &&
+      (!isRecord(run.activeShop) || !Array.isArray(run.activeShop.cards) ||
+       !Number.isFinite(run.activeShop.healPrice) || !Number.isFinite(run.activeShop.removeCardPrice))) {
+    run.activeShop = undefined;
+    run.currentScreen = 'EXPEDITION_MAP';
+  }
+  if (run.currentScreen === 'TREASURE' &&
+      (!isRecord(run.activeTreasure) || typeof run.activeTreasure.isHidden !== 'boolean' ||
+       !Number.isFinite(run.activeTreasure.gold) || !Number.isFinite(run.activeTreasure.shards))) {
+    run.activeTreasure = undefined;
+    run.currentScreen = 'EXPEDITION_MAP';
+  }
+  if (['SHRINE', 'LIBRARY', 'CAMP', 'COMPANION_ENCOUNTER', 'CURSED_ALTAR', 'CROSSROADS', 'RARE_ENCOUNTER'].includes(run.currentScreen) &&
+      (!isRecord(run.activeLocation) || typeof run.activeLocation.title !== 'string' ||
+       typeof run.activeLocation.description !== 'string')) {
+    run.activeLocation = undefined;
+    run.currentScreen = 'EXPEDITION_MAP';
+  }
+  if (run.currentScreen === 'EVENT' && typeof run.activeEventId !== 'string') {
+    run.currentScreen = 'EXPEDITION_MAP';
   }
   return true;
 }
