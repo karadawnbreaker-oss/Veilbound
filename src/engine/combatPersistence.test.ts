@@ -381,6 +381,8 @@ describe('save schema validation and preservation', () => {
 
   it('preserves a future-version backup during an otherwise valid save', () => {
     const current = createDefaultSaveData();
+    // Reset module-level save protection from the preceding incompatibility tests.
+    loadSaveData();
     saveGameData(current);
     const futureBackup = JSON.stringify({ ...createDefaultSaveData(), version: 4, futureField: 'keep' });
     storage.setItem('veilbound_ashen_crown_save_backup', futureBackup);
