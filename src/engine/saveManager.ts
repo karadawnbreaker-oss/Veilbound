@@ -133,39 +133,21 @@ function stringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }
 
-function isCardArray(value: unknown): boolean {
-  return Array.isArray(value) && value.every((card: unknown) =>
-    isRecord(card) && typeof card.uid === 'string' && typeof card.defId === 'string' &&
-    typeof card.upgraded === 'boolean'
-  );
-}
-
 function isRestorableCombatSnapshot(value: unknown): value is import('../types/game').CombatState {
   if (!isRecord(value)) return false;
   const state = value;
-  const validStatuses = (statuses: unknown) => isRecord(statuses) &&
-    Object.values(statuses).every((amount) => typeof amount === 'number' && Number.isFinite(amount));
   return (
     ['PLAYER_TURN', 'RESOLVING', 'ENEMY_TURN', 'VICTORY', 'DEFEAT'].includes(state.phase) &&
     Number.isFinite(state.turn) && state.turn >= 1 &&
-    Number.isFinite(state.playerHp) && Number.isFinite(state.playerMaxHp) &&
-    state.playerMaxHp > 0 && state.playerHp >= 0 && state.playerHp <= state.playerMaxHp &&
-    Number.isFinite(state.playerBlock) && state.playerBlock >= 0 &&
+    Number.isFinite(state.playerHp) && Number.isFinite(state.playerMaxHp) && state.playerMaxHp > 0 &&
     Number.isFinite(state.energy) && state.energy >= 0 &&
-    Number.isFinite(state.maxEnergy) && state.maxEnergy >= 0 &&
-    validStatuses(state.playerStatuses) &&
-    isCardArray(state.drawPile) && isCardArray(state.hand) &&
-    isCardArray(state.discardPile) && isCardArray(state.exhaustPile) &&
-    Array.isArray(state.enemies) && state.enemies.every((enemy: unknown) =>
-      isRecord(enemy) && typeof enemy.uid === 'string' && typeof enemy.defId === 'string' &&
-      Number.isFinite(enemy.hp) && Number.isFinite(enemy.maxHp) && enemy.maxHp > 0 &&
-      enemy.hp >= 0 && enemy.hp <= enemy.maxHp && Number.isFinite(enemy.block) && enemy.block >= 0 &&
-      validStatuses(enemy.statuses) && isRecord(enemy.intent)
-    ) &&
-    Array.isArray(state.companions) && state.companions.every((companion: unknown) =>
-      isRecord(companion) && typeof companion.uid === 'string' && typeof companion.defId === 'string'
-    ) && Array.isArray(state.pendingVisualEvents) && Array.isArray(state.combatLog) &&
-    state.combatLog.every((entry: unknown) => typeof entry === 'string') &&
+    Array.isArray(state.drawPile) && state.drawPile.every((card: unknown) => isRecord(card) && typeof card.uid === 'string' && typeof card.defId === 'string') &&
+    Array.isArray(state.hand) && state.hand.every((card: unknown) => isRecord(card) && typeof card.uid === 'string' && typeof card.defId === 'string') &&
+    Array.isArray(state.discardPile) && state.discardPile.every((card: unknown) => isRecord(card) && typeof card.uid === 'string' && typeof card.defId === 'string') &&
+    Array.isArray(state.exhaustPile) && state.exhaustPile.every((card: unknown) => isRecord(card) && typeof card.uid === 'string' && typeof card.defId === 'string') &&
+    Array.isArray(state.enemies) && state.enemies.every((enemy: unknown) => isRecord(enemy) && typeof enemy.uid === 'string') &&
+    Array.isArray(state.companions) && Array.isArray(state.pendingVisualEvents) &&
+    Array.isArray(state.combatLog) && state.combatLog.every((entry: unknown) => typeof entry === 'string') &&
     Array.isArray(state.activeTraps) && Array.isArray(state.activeReactions) &&
     Array.isArray(state.delayedEffects) && Array.isArray(state.activeTriggers)
   );
@@ -319,7 +301,7 @@ function migrateAndSanitize(raw: Record<string, any>): SaveDataV1 {
   return {
     version: CURRENT_SAVE_VERSION,
     lastUpdated: finiteNumber(raw.lastUpdated, Date.now()),
-    soulShards: finiteNumber(raw.soulShards, fallback.soulShards),
+    soulShards: typeof raw.soulShards === 'number' && Number.isFinite(raw.soulShards) && raw.soulShards >= 0 ? raw.soulShards : fallback.soulShards,
     settings: mergedSettings,
     characterProgress: mergedCharacters,
     unlockedRegions,
