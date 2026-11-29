@@ -179,6 +179,7 @@ describe('save recovery and active combat persistence', () => {
     saveGameData(second);
     storage.setItem('veilbound_ashen_crown_save', '{broken json');
     assert.equal(loadSaveData().soulShards, 41);
+    assert.equal(storage.getItem('veilbound_ashen_crown_save_recovery'), '{broken json');
   });
 
   it('does not resurrect pre-reset progression from the backup', () => {
