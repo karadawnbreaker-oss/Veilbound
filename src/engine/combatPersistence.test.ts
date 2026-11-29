@@ -270,6 +270,8 @@ describe('reward resolution idempotency', () => {
     };
     const save = createDefaultSaveData();
     save.activeRun = rewardRun;
+    // Reset save-manager protection flags left by the corruption-recovery tests.
+    loadSaveData();
     saveGameData(save);
 
     const reloaded = loadSaveData();
