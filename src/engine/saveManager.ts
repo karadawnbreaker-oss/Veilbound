@@ -120,159 +120,277 @@ export function createDefaultSaveData(): SaveDataV1 {
   };
 }
 
-function migrateAndSanitize(raw: unknown): SaveDataV1 {
-  const fallback = createDefaultSaveData();
-  if (!raw || typeof raw !== 'object') return fallback;
+function isRecord(value: unknown): value is Record<string, any> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
 
-  const data = raw as Partial<SaveDataV1>;
-  // Future version migrations would branch here on data.version
-  const rawSettings: Partial<GameSettings> = data.settings ?? {};
+function finiteNumber(value: unknown, fallback: number, min = 0, max = Number.MAX_SAFE_INTEGER): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, value));
+}
+
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+function isRestorableCombatSnapshot(value: unknown): value is import('../types/game').CombatState {
+  if (!isRecord(value)) return false;
+  const state = value;
+  return (
+    ['PLAYER_TURN', 'RESOLVING', 'ENEMY_TURN', 'VICTORY', 'DEFEAT'].includes(state.phase) &&
+    Number.isFinite(state.turn) && state.turn >= 1 &&
+    Number.isFinite(state.playerHp) && Number.isFinite(state.playerMaxHp) &&
+    state.playerMaxHp > 0 && state.playerHp >= 0 && state.playerHp <= state.playerMaxHp &&
+    Number.isFinite(state.playerBlock) && state.playerBlock >= 0 &&
+    Number.isFinite(state.energy) && state.energy >= 0 &&
+    Number.isFinite(state.maxEnergy) && state.maxEnergy >= 0 &&
+    isRecord(state.playerStatuses) &&
+    Array.isArray(state.drawPile) && Array.isArray(state.hand) &&
+    Array.isArray(state.discardPile) && Array.isArray(state.exhaustPile) &&
+    Array.isArray(state.enemies) && state.enemies.every((enemy: unknown) =>
+      isRecord(enemy) && typeof enemy.uid === 'string' && typeof enemy.defId === 'string' &&
+      Number.isFinite(enemy.hp) && Number.isFinite(enemy.maxHp) && enemy.maxHp > 0 &&
+      isRecord(enemy.statuses) && isRecord(enemy.intent)
+    ) &&
+    Array.isArray(state.companions) && Array.isArray(state.pendingVisualEvents) &&
+    Array.isArray(state.combatLog) && isRecord(state.activeTraps) === false &&
+    Array.isArray(state.activeTraps) && Array.isArray(state.activeReactions) &&
+    Array.isArray(state.delayedEffects) && Array.isArray(state.activeTriggers)
+  );
+}
+
+function isValidActiveRun(value: unknown): value is import('../types/game').RunState {
+  if (!isRecord(value)) return false;
+  const run = value;
+  const screens = [
+    'EXPEDITION_MAP', 'COMBAT', 'REWARD', 'SHOP', 'REST', 'EVENT', 'TREASURE',
+    'SHRINE', 'LIBRARY', 'CAMP', 'COMPANION_ENCOUNTER', 'CURSED_ALTAR',
+    'CROSSROADS', 'RARE_ENCOUNTER',
+  ];
+  if (
+    typeof run.runId !== 'string' || typeof run.seed !== 'string' ||
+    typeof run.characterId !== 'string' || typeof run.regionId !== 'string' ||
+    !['standard', 'penance', 'eclipse'].includes(run.difficulty) ||
+    !Number.isFinite(run.hp) || !Number.isFinite(run.maxHp) ||
+    run.maxHp <= 0 || run.hp < 0 || run.hp > run.maxHp ||
+    !Number.isFinite(run.gold) || run.gold < 0 ||
+    !Number.isFinite(run.earnedShards) || run.earnedShards < 0 ||
+    !Array.isArray(run.deck) || !run.deck.every((card: unknown) =>
+      isRecord(card) && typeof card.uid === 'string' && typeof card.defId === 'string'
+    ) ||
+    !Array.isArray(run.relics) || !run.relics.every((id: unknown) => typeof id === 'string') ||
+    !isRecord(run.map) || !isRecord(run.map.nodes) ||
+    !Array.isArray(run.map.startNodeIds) || typeof run.map.bossNodeId !== 'string' ||
+    typeof run.map.regionId !== 'string' || typeof run.map.seed !== 'string' ||
+    !screens.includes(run.currentScreen) ||
+    !Number.isFinite(run.turnsTakenTotal) || run.turnsTakenTotal < 0 ||
+    !Number.isFinite(run.enemiesDefeated) || run.enemiesDefeated < 0 ||
+    !Number.isFinite(run.nodesCleared) || run.nodesCleared < 0
+  ) return false;
+
+  if (run.currentScreen === 'COMBAT' &&
+      (!Array.isArray(run.activeCombatEncounterIds) ||
+       !run.activeCombatEncounterIds.every((id: unknown) => typeof id === 'string'))) return false;
+  if (run.activeCombatState !== undefined && !isRestorableCombatSnapshot(run.activeCombatState)) {
+    // An invalid optional snapshot is discarded without sacrificing the otherwise valid run.
+    run.activeCombatState = undefined;
+  }
+  if (run.activeReward !== undefined) {
+    const reward = run.activeReward;
+    if (!isRecord(reward) || !Array.isArray(reward.cardChoices) ||
+        !Number.isFinite(reward.gold) || reward.gold < 0 ||
+        !Number.isFinite(reward.shards) || reward.shards < 0 ||
+        typeof reward.cardPicked !== 'boolean' || typeof reward.relicPicked !== 'boolean') {
+      run.activeReward = undefined;
+      if (run.currentScreen === 'REWARD') run.currentScreen = 'EXPEDITION_MAP';
+    }
+  }
+  return true;
+}
+
+let saveLoadWarning: string | null = null;
+let incompatiblePrimarySave = false;
+
+export function getSaveLoadWarning(): string | null {
+  return saveLoadWarning;
+}
+
+function migrateAndSanitize(raw: Record<string, any>): SaveDataV1 {
+  const fallback = createDefaultSaveData();
+  const rawSettings = isRecord(raw.settings) ? raw.settings : {};
   const derivedCombatSpeed =
     rawSettings.combatSpeed === 'deliberate' ||
     rawSettings.combatSpeed === 'normal' ||
     rawSettings.combatSpeed === 'fast'
       ? rawSettings.combatSpeed
-      : rawSettings.fastAnimations
-      ? 'fast'
-      : 'normal';
+      : rawSettings.fastAnimations === true ? 'fast' : 'normal';
 
   const mergedSettings: GameSettings = {
     ...fallback.settings,
-    ...rawSettings,
     masterVolume: clampVolume(rawSettings.masterVolume, fallback.settings.masterVolume),
     sfxVolume: clampVolume(rawSettings.sfxVolume, fallback.settings.sfxVolume),
     musicVolume: clampVolume(rawSettings.musicVolume, fallback.settings.musicVolume),
     ambientVolume: clampVolume(rawSettings.ambientVolume, fallback.settings.ambientVolume),
+    muted: typeof rawSettings.muted === 'boolean' ? rawSettings.muted : fallback.settings.muted,
     combatSpeed: derivedCombatSpeed,
     fastAnimations: derivedCombatSpeed === 'fast',
-    graphicsQuality:
-      rawSettings.graphicsQuality === 'high' ||
-      rawSettings.graphicsQuality === 'balanced' ||
-      rawSettings.graphicsQuality === 'lite'
-        ? rawSettings.graphicsQuality
-        : 'balanced',
+    reducedMotion: typeof rawSettings.reducedMotion === 'boolean' ? rawSettings.reducedMotion : false,
+    confirmEndTurn: typeof rawSettings.confirmEndTurn === 'boolean' ? rawSettings.confirmEndTurn : false,
+    graphicsQuality: ['high', 'balanced', 'lite'].includes(rawSettings.graphicsQuality)
+      ? rawSettings.graphicsQuality : 'balanced',
   };
 
   const mergedCharacters: Record<string, CharacterMetaProgress> = { ...fallback.characterProgress };
-  if (data.characterProgress && typeof data.characterProgress === 'object') {
-    for (const char of CHARACTERS) {
-      const existing = data.characterProgress[char.id];
-      if (existing) {
-        const base = createDefaultCharacterProgress(char.unlockedByDefault);
-        mergedCharacters[char.id] = {
-          ...base,
-          ...existing,
-          unlocked: char.unlockedByDefault || Boolean(existing.unlocked),
-          unlockedNodeIds: Array.isArray(existing.unlockedNodeIds) ? existing.unlockedNodeIds : [],
-          questStep: typeof existing.questStep === 'number' ? existing.questStep : 0,
-          questCompleted: Boolean(existing.questCompleted),
-          selectedAuraStyle: existing.selectedAuraStyle ?? 'default',
-          unlockedAuraStyles: Array.isArray(existing.unlockedAuraStyles) && existing.unlockedAuraStyles.length > 0
-            ? existing.unlockedAuraStyles
-            : ['default'],
-          useAlternateAbility: Boolean(existing.useAlternateAbility),
-        };
-      }
-    }
+  const sourceCharacters = isRecord(raw.characterProgress) ? raw.characterProgress : {};
+  for (const char of CHARACTERS) {
+    const existing = sourceCharacters[char.id];
+    if (!isRecord(existing)) continue;
+    const base = createDefaultCharacterProgress(char.unlockedByDefault);
+    mergedCharacters[char.id] = {
+      ...base,
+      unlocked: char.unlockedByDefault || existing.unlocked === true,
+      runsAttempted: finiteNumber(existing.runsAttempted, 0),
+      runsWon: finiteNumber(existing.runsWon, 0),
+      highestDifficultyWon: ['standard', 'penance', 'eclipse'].includes(existing.highestDifficultyWon)
+        ? existing.highestDifficultyWon : null,
+      unlockedNodeIds: stringArray(existing.unlockedNodeIds),
+      xp: finiteNumber(existing.xp, 0),
+      questStep: finiteNumber(existing.questStep, 0),
+      questCompleted: existing.questCompleted === true,
+      selectedAuraStyle: ['default', 'ascended', 'eclipse'].includes(existing.selectedAuraStyle)
+        ? existing.selectedAuraStyle : 'default',
+      unlockedAuraStyles: stringArray(existing.unlockedAuraStyles).filter((id) =>
+        ['default', 'ascended', 'eclipse'].includes(id)
+      ).length ? stringArray(existing.unlockedAuraStyles).filter((id) =>
+        ['default', 'ascended', 'eclipse'].includes(id)
+      ) as CharacterMetaProgress['unlockedAuraStyles'] : ['default'],
+      useAlternateAbility: existing.useAlternateAbility === true,
+    };
   }
 
-  const unlockedRegions = new Set<string>(fallback.unlockedRegions);
-  if (Array.isArray(data.unlockedRegions)) {
-    for (const r of data.unlockedRegions) {
-      if (typeof r === 'string') unlockedRegions.add(r);
-    }
-  }
-
+  const unlockedRegions = Array.from(new Set([
+    ...fallback.unlockedRegions,
+    ...stringArray(raw.unlockedRegions),
+  ]));
   const mergedFactionRep: Record<FactionId, number> = { ...fallback.factionReputation };
-  if (data.factionReputation && typeof data.factionReputation === 'object') {
-    for (const fId of ALL_FACTIONS) {
-      const val = data.factionReputation[fId];
-      if (typeof val === 'number' && !Number.isNaN(val)) {
-        mergedFactionRep[fId] = Math.max(-100, Math.min(100, Math.round(val)));
-      }
+  const sourceRep = isRecord(raw.factionReputation) ? raw.factionReputation : {};
+  for (const factionId of ALL_FACTIONS) {
+    if (typeof sourceRep[factionId] === 'number' && Number.isFinite(sourceRep[factionId])) {
+      mergedFactionRep[factionId] = Math.max(-100, Math.min(100, Math.round(sourceRep[factionId])));
     }
   }
 
-  const mergedWorldState: WorldState = {
-    expeditionCount:
-      typeof data.worldState?.expeditionCount === 'number' ? data.worldState.expeditionCount : 0,
-    activeEvents: Array.isArray(data.worldState?.activeEvents)
-      ? data.worldState.activeEvents.filter((e) => e && typeof e.eventId === 'string')
-      : fallback.worldState.activeEvents,
-    regionStability: {
-      ...fallback.worldState.regionStability,
-      ...(data.worldState?.regionStability ?? {}),
-    },
-    recentChronicle: Array.isArray(data.worldState?.recentChronicle)
-      ? data.worldState.recentChronicle.slice(-6)
-      : fallback.worldState.recentChronicle,
-  };
+  const sourceWorld = isRecord(raw.worldState) ? raw.worldState : {};
+  const sourceStability = isRecord(sourceWorld.regionStability) ? sourceWorld.regionStability : {};
+  const regionStability = { ...fallback.worldState.regionStability };
+  for (const [regionId, value] of Object.entries(sourceStability)) {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      regionStability[regionId] = Math.max(0, Math.min(100, value));
+    }
+  }
+  const activeRun = raw.activeRun === null || raw.activeRun === undefined
+    ? null
+    : isValidActiveRun(raw.activeRun) ? raw.activeRun : null;
+  if (raw.activeRun != null && !activeRun) {
+    saveLoadWarning = 'The saved expedition was damaged and could not be safely resumed. Your permanent progression was recovered.';
+  }
 
   return {
     version: CURRENT_SAVE_VERSION,
-    lastUpdated: typeof data.lastUpdated === 'number' ? data.lastUpdated : Date.now(),
-    soulShards: typeof data.soulShards === 'number' && data.soulShards >= 0 ? data.soulShards : fallback.soulShards,
+    lastUpdated: finiteNumber(raw.lastUpdated, Date.now()),
+    soulShards: finiteNumber(raw.soulShards, fallback.soulShards),
     settings: mergedSettings,
     characterProgress: mergedCharacters,
-    unlockedRegions: Array.from(unlockedRegions),
-    discoveredEnemies: Array.isArray(data.discoveredEnemies) ? data.discoveredEnemies : [],
-    discoveredSecrets: Array.isArray(data.discoveredSecrets) ? data.discoveredSecrets : [],
-    discoveredCards: Array.isArray(data.discoveredCards) ? data.discoveredCards : [],
+    unlockedRegions,
+    discoveredEnemies: stringArray(raw.discoveredEnemies),
+    discoveredSecrets: stringArray(raw.discoveredSecrets),
+    discoveredCards: stringArray(raw.discoveredCards),
     factionReputation: mergedFactionRep,
-    worldState: mergedWorldState,
-    completedContractIds: Array.isArray(data.completedContractIds) ? data.completedContractIds : [],
-    defeatedLegendaries: Array.isArray(data.defeatedLegendaries) ? data.defeatedLegendaries : [],
-    defeatedSecretBosses: Array.isArray(data.defeatedSecretBosses) ? data.defeatedSecretBosses : [],
-    unlockedQuestCards: Array.isArray(data.unlockedQuestCards) ? data.unlockedQuestCards : [],
-    activeRun: data.activeRun && typeof data.activeRun === 'object' ? data.activeRun : null,
-    totalVictories: typeof data.totalVictories === 'number' ? data.totalVictories : 0,
-    totalRuns: typeof data.totalRuns === 'number' ? data.totalRuns : 0,
+    worldState: {
+      expeditionCount: finiteNumber(sourceWorld.expeditionCount, 0),
+      activeEvents: Array.isArray(sourceWorld.activeEvents)
+        ? sourceWorld.activeEvents.filter((event: unknown) => isRecord(event) &&
+            typeof event.eventId === 'string' && Number.isFinite(event.remainingRuns))
+        : fallback.worldState.activeEvents,
+      regionStability,
+      recentChronicle: stringArray(sourceWorld.recentChronicle).slice(-6),
+    },
+    completedContractIds: stringArray(raw.completedContractIds),
+    defeatedLegendaries: stringArray(raw.defeatedLegendaries),
+    defeatedSecretBosses: stringArray(raw.defeatedSecretBosses),
+    unlockedQuestCards: stringArray(raw.unlockedQuestCards),
+    activeRun,
+    totalVictories: finiteNumber(raw.totalVictories, 0),
+    totalRuns: finiteNumber(raw.totalRuns, 0),
   };
 }
 
-function parseStoredSave(raw: string | null): SaveDataV1 | null {
-  if (!raw) return null;
+type StoredSaveResult =
+  | { kind: 'empty' }
+  | { kind: 'valid'; data: SaveDataV1 }
+  | { kind: 'corrupt' }
+  | { kind: 'incompatible'; version: number };
+
+function parseStoredSave(raw: string | null): StoredSaveResult {
+  if (!raw) return { kind: 'empty' };
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (
-      !parsed ||
-      typeof parsed !== 'object' ||
-      typeof (parsed as Partial<SaveDataV1>).version !== 'number'
-    ) {
-      return null;
+    if (!isRecord(parsed) || typeof parsed.version !== 'number' || !Number.isInteger(parsed.version)) {
+      return { kind: 'corrupt' };
     }
-    return migrateAndSanitize(parsed);
+    if (parsed.version !== CURRENT_SAVE_VERSION) {
+      return { kind: 'incompatible', version: parsed.version };
+    }
+    return { kind: 'valid', data: migrateAndSanitize(parsed) };
   } catch {
-    return null;
+    return { kind: 'corrupt' };
   }
 }
 
 export function loadSaveData(): SaveDataV1 {
+  saveLoadWarning = null;
+  incompatiblePrimarySave = false;
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    const currentSave = parseStoredSave(raw);
-    if (currentSave) return currentSave;
+    const primary = parseStoredSave(raw);
+    if (primary.kind === 'valid') return primary.data;
 
-    const backupRaw = localStorage.getItem(BACKUP_STORAGE_KEY);
-    const backupSave = parseStoredSave(backupRaw);
-    if (backupSave && backupRaw) {
-      try {
-        localStorage.setItem(STORAGE_KEY, backupRaw);
-      } catch {
-        // Keep using the recovered backup even if restoration cannot be written.
-      }
-      return backupSave;
+    if (primary.kind === 'incompatible') {
+      incompatiblePrimarySave = true;
+      saveLoadWarning = `This save uses version ${primary.version}, while this game supports version ${CURRENT_SAVE_VERSION}. It has been left untouched; start a deliberate reset only if you accept losing access to that save in this game version.`;
+      return createDefaultSaveData();
     }
 
-    const fresh = createDefaultSaveData();
-    if (!raw) saveGameData(fresh);
-    return fresh;
+    const backupRaw = localStorage.getItem(BACKUP_STORAGE_KEY);
+    const backup = parseStoredSave(backupRaw);
+    if (backup.kind === 'valid' && backupRaw) {
+      try { localStorage.setItem(STORAGE_KEY, backupRaw); } catch { /* Recovery remains in memory. */ }
+      saveLoadWarning = primary.kind === 'corrupt'
+        ? 'The main save was damaged. Your last valid backup has been restored.'
+        : 'The main save was missing. Your last valid backup has been restored.';
+      return backup.data;
+    }
+    if (backup.kind === 'incompatible') {
+      incompatiblePrimarySave = true;
+      saveLoadWarning = `The available backup uses unsupported save version ${backup.version}. Both stored files have been left untouched.`;
+      return createDefaultSaveData();
+    }
+
+    if (primary.kind === 'empty' && backup.kind === 'empty') {
+      const fresh = createDefaultSaveData();
+      saveGameData(fresh);
+      return fresh;
+    }
+    saveLoadWarning = 'The save files could not be read. They have been left untouched; a fresh session is available, but existing data may be recoverable.';
+    return createDefaultSaveData();
   } catch {
+    saveLoadWarning = 'Browser storage is unavailable. Progress cannot currently be saved in this session.';
     return createDefaultSaveData();
   }
 }
 
 export function saveGameData(data: SaveDataV1): void {
+  if (incompatiblePrimarySave) return;
   try {
     const payload: SaveDataV1 = {
       ...data,
@@ -282,15 +400,8 @@ export function saveGameData(data: SaveDataV1): void {
     const serialized = JSON.stringify(payload);
     const previousRaw = localStorage.getItem(STORAGE_KEY);
     localStorage.setItem(STORAGE_KEY, serialized);
-
-    // Keep the previous valid save as a recovery point, but never replace a
-    // known-good backup with damaged data.
-    if (parseStoredSave(previousRaw)) {
-      try {
-        localStorage.setItem(BACKUP_STORAGE_KEY, previousRaw as string);
-      } catch {
-        // The primary save is already safe; backup storage is best-effort.
-      }
+    if (parseStoredSave(previousRaw).kind === 'valid') {
+      try { localStorage.setItem(BACKUP_STORAGE_KEY, previousRaw as string); } catch { /* Best effort. */ }
     }
   } catch {
     // Ignore storage quota errors gracefully.
