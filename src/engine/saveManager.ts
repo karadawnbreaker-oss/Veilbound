@@ -399,8 +399,10 @@ export function loadSaveData(): SaveDataV1 {
       const backupRaw = localStorage.getItem(BACKUP_STORAGE_KEY);
       const backup = parseStoredSave(backupRaw);
       if (backup.kind === 'valid' && backupRaw) {
-        try { localStorage.setItem(STORAGE_KEY, backupRaw); } catch { /* Recovery remains in memory. */ }
-        saveLoadWarning = 'The main save contained a damaged expedition. Your last valid backup has been restored.';
+        // Keep the damaged-but-partially-readable primary intact. The backup is
+        // used for this session; the next successful save will rotate the old
+        // primary into the backup slot instead of silently discarding it.
+        saveLoadWarning = 'The main save contained a damaged expedition. Your last valid backup is being used; the original file has been preserved until the next successful save.';
         return backup.data;
       }
       return primary.data;
