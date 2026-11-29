@@ -944,6 +944,8 @@ export interface RunState {
   relics: string[];
   map: ExpeditionMap;
   currentScreen: ScreenId;
+  /** Exact in-progress encounter state, persisted so reloads do not restart combat. */
+  activeCombatState?: CombatState;
   activeCombatEncounterIds?: string[];
   activeCombatModifier?: CombatModifierId;
   activeIsBoss?: boolean;
