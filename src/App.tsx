@@ -46,7 +46,8 @@ import {
   resolveLocationChoice,
   startNewRun,
 } from './engine/runManager';
-import { loadSaveData, resetAllSaveData, saveGameData } from './engine/saveManager';
+import { getSaveLoadWarning, loadSaveData, resetAllSaveData, saveGameData } from './engine/saveManager';
+import { advancePastCombatReward, claimRewardCard, claimRewardRelic, finalizeBossReward, resolveCombatVictory, skipRewardCard } from './engine/rewardResolution';
 import {
   evaluateCharacterQuestProgress,
   getRegionWorldModifiers,
@@ -121,6 +122,7 @@ function collectDiscoveredCardIdsFromSave(saveState: SaveDataV1): string[] {
 
 export default function App() {
   const [save, setSave] = useState<SaveDataV1>(() => loadSaveData());
+  const [saveLoadWarning] = useState<string | null>(() => getSaveLoadWarning());
   const [screen, setScreen] = useState<ScreenId>('MAIN_MENU');
   const [combat, setCombat] = useState<CombatState | null>(null);
   const [runEndSummary, setRunEndSummary] = useState<{
@@ -134,6 +136,7 @@ export default function App() {
   const [isResolvingTurn, setIsResolvingTurn] = useState(false);
   const [turnStepLabel, setTurnStepLabel] = useState<string | null>(null);
   const combatTimersRef = useRef<number[]>([]);
+  const rewardTransitionsRef = useRef<Set<string>>(new Set());
 
   const clearCombatTimers = useCallback(() => {
     for (const id of combatTimersRef.current) {
@@ -778,46 +781,22 @@ export default function App() {
           save,
         }
       );
-      const slainCount = nextCombat.enemies.length;
-      const slainLegendaryIds = nextCombat.enemies
-        .filter((e) => e.role === 'legendary')
-        .map((e) => e.defId);
-      const slainLeaderIds = nextCombat.enemies
-        .filter((e) => e.role === 'leader' || e.role === 'boss')
-        .map((e) => e.defId);
-      const slainSecretIds = nextCombat.enemies
-        .filter((e) => e.role === 'secret_boss')
-        .map((e) => e.defId);
+      const victoryTransitionKey = `${run.runId}:${run.nodesCleared}:${run.enemiesDefeated}`;
+      const resolvedRun = resolveCombatVictory(run, {
+        playerHp: finalHp,
+        turn: nextCombat.turn,
+        enemies: nextCombat.enemies,
+        isElite: nextCombat.isElite,
+        reward,
+      });
+      if (!resolvedRun) return;
 
       scheduleCombatTimer(() => {
+        if (rewardTransitionsRef.current.has(victoryTransitionKey)) return;
+        rewardTransitionsRef.current.add(victoryTransitionKey);
         setIsResolvingTurn(false);
         setTurnStepLabel(null);
-        let nextRun: RunState = {
-          ...run,
-          hp: finalHp,
-          gold: run.gold + reward.gold,
-          earnedShards: run.earnedShards + reward.shards,
-          turnsTakenTotal: run.turnsTakenTotal + nextCombat.turn,
-          enemiesDefeated: run.enemiesDefeated + slainCount,
-          elitesClearedCount:
-            (run.elitesClearedCount ?? 0) + (nextCombat.isElite ? 1 : 0),
-          legendariesDefeatedThisRun: Array.from(
-            new Set([...(run.legendariesDefeatedThisRun ?? []), ...slainLegendaryIds])
-          ),
-          factionLeadersDefeatedThisRun: Array.from(
-            new Set([...(run.factionLeadersDefeatedThisRun ?? []), ...slainLeaderIds])
-          ),
-          secretBossesDefeatedThisRun: Array.from(
-            new Set([...(run.secretBossesDefeatedThisRun ?? []), ...slainSecretIds])
-          ),
-          currentScreen: 'REWARD',
-          activeReward: reward,
-          activeCombatState: undefined,
-          activeCombatEncounterIds: undefined,
-          activeCombatModifier: undefined,
-          activeIsLegendary: undefined,
-          activeIsSecretBoss: undefined,
-        };
+        let nextRun: RunState = resolvedRun;
 
         if (slainLegendaryIds.length > 0 || nextCombat.isLegendaryEncounter) {
           nextRun = grantContractGoldIfCompleted(
@@ -971,66 +950,40 @@ export default function App() {
   // =========================================================================
   const handlePickRewardCard = (card: CardInstance) => {
     audioEngine.play('card');
-    updateActiveRun((run) => {
-      if (!run.activeReward || run.activeReward.cardPicked) return run;
-      return {
-        ...run,
-        deck: [...run.deck, card],
-        activeReward: { ...run.activeReward, cardPicked: true },
-      };
-    });
+    updateActiveRun((run) => claimRewardCard(run, card));
   };
 
   const handleSkipRewardCard = () => {
     audioEngine.play('click');
-    updateActiveRun((run) => {
-      if (!run.activeReward || run.activeReward.cardPicked) return run;
-      return {
-        ...run,
-        gold: run.gold + 15,
-        activeReward: { ...run.activeReward, cardPicked: true },
-      };
-    });
+    updateActiveRun(skipRewardCard);
   };
 
   const handleClaimRewardRelic = () => {
     audioEngine.play('spell');
-    updateActiveRun((run) => {
-      if (!run.activeReward || run.activeReward.relicPicked || !run.activeReward.relicId) {
-        return run;
-      }
-      const relicId = run.activeReward.relicId;
-      let nextMap = run.map;
-      let bonusGold = 0;
-      if (relicId === 'cartographers_astrolabe') {
-        bonusGold = 15;
-        nextMap = revealHiddenMapNodes(nextMap);
-      }
-      return {
-        ...run,
-        gold: run.gold + bonusGold,
-        relics: [...run.relics, relicId],
-        map: nextMap,
-        activeReward: { ...run.activeReward, relicPicked: true },
-      };
-    });
+    updateActiveRun(claimRewardRelic);
   };
 
   const handleContinueAfterReward = () => {
-    if (!save.activeRun) return;
-    audioEngine.play('click');
     const run = save.activeRun;
-    if (run.activeReward?.isBossReward) {
-      const diffMult = DIFFICULTIES.find((d) => d.id === run.difficulty)?.shardMultiplier ?? 1;
-      const bankedShards = run.earnedShards + Math.round(35 * diffMult);
-      const finalized = finalizeRunOutcome(save, run, true);
-      persistSave(finalized);
-      setRunEndSummary({ victory: true, run, bankedShards });
+    if (!run || run.currentScreen !== 'REWARD' || !run.activeReward) return;
+    const transitionKey = `${run.runId}:${run.nodesCleared}:${run.enemiesDefeated}:reward`;
+    if (rewardTransitionsRef.current.has(transitionKey)) return;
+    audioEngine.play('click');
+
+    if (run.activeReward.isBossReward) {
+      const resolved = finalizeBossReward(save);
+      if (!resolved) return;
+      rewardTransitionsRef.current.add(transitionKey);
+      persistSave(resolved.save);
+      setRunEndSummary({ victory: true, run: resolved.run, bankedShards: resolved.bankedShards });
       setScreen('RUN_END');
       return;
     }
 
-    updateActiveRun((r) => ({ ...r, currentScreen: 'EXPEDITION_MAP', activeReward: undefined }));
+    const nextRun = advancePastCombatReward(run);
+    if (!nextRun) return;
+    rewardTransitionsRef.current.add(transitionKey);
+    updateActiveRun(() => nextRun);
     setScreen('EXPEDITION_MAP');
   };
 
@@ -1260,6 +1213,11 @@ export default function App() {
   return (
     <div className="min-h-[100dvh] flex flex-col bg-[#0B0C10] text-[#E6E2D8]">
       <OfflineIndicator />
+      {saveLoadWarning && (
+        <div role="status" className="mx-auto mt-3 max-w-5xl rounded border border-amber-500/40 bg-amber-950/40 px-4 py-3 text-sm text-amber-100">
+          {saveLoadWarning}
+        </div>
+      )}
       {screen === 'MAIN_MENU' && (
         <MainMenu
           save={save}
