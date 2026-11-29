@@ -79,6 +79,20 @@ function grantContractGoldIfCompleted(prevRun: RunState, nextRun: RunState): Run
   return nextRun;
 }
 
+function isRestorableCombatState(value: unknown): value is CombatState {
+  if (!value || typeof value !== 'object') return false;
+  const state = value as Partial<CombatState>;
+  return (
+    ['PLAYER_TURN', 'RESOLVING', 'ENEMY_TURN', 'VICTORY', 'DEFEAT'].includes(String(state.phase)) &&
+    Number.isFinite(state.turn) && Number.isFinite(state.playerHp) &&
+    Number.isFinite(state.playerMaxHp) && Number.isFinite(state.energy) &&
+    Array.isArray(state.drawPile) && Array.isArray(state.hand) &&
+    Array.isArray(state.discardPile) && Array.isArray(state.exhaustPile) &&
+    Array.isArray(state.enemies) && Array.isArray(state.companions) &&
+    Array.isArray(state.pendingVisualEvents) && Array.isArray(state.combatLog)
+  );
+}
+
 function collectDiscoveredCardIdsFromSave(saveState: SaveDataV1): string[] {
   const existing = saveState.discoveredCards ?? [];
   const run = saveState.activeRun;
@@ -380,23 +394,32 @@ export default function App() {
     audioEngine.play('click');
     const run = save.activeRun;
     if (run.currentScreen === 'COMBAT' && run.activeCombatEncounterIds) {
-      const heroOpts = getHeroCombatOptions(save, run.characterId);
-      const worldMods = getRegionWorldModifiers(save, run.regionId);
-      const initial = initializeCombat(
-        run,
-        run.activeCombatEncounterIds,
-        Boolean(run.activeIsBoss),
-        Boolean(run.activeIsElite),
-        run.activeCombatModifier ?? 'none',
-        {
-          isLegendary: Boolean(run.activeIsLegendary),
-          isSecretBoss: Boolean(run.activeIsSecretBoss),
-          ...heroOpts,
-          worldEnemyHpMult: worldMods.enemyHpMult,
-          worldEnemyStartBlock: worldMods.enemyStartBlock,
-        }
-      );
-      setCombat(initial);
+      let restored: CombatState;
+      if (isRestorableCombatState(run.activeCombatState)) {
+        // Visual events are transient presentation work, not game state. Never replay
+        // them after a reload; the already-resolved combat snapshot is authoritative.
+        restored = { ...run.activeCombatState, pendingVisualEvents: [] };
+      } else {
+        // Backward compatibility for saves created before combat snapshots existed.
+        const heroOpts = getHeroCombatOptions(save, run.characterId);
+        const worldMods = getRegionWorldModifiers(save, run.regionId);
+        restored = initializeCombat(
+          run,
+          run.activeCombatEncounterIds,
+          Boolean(run.activeIsBoss),
+          Boolean(run.activeIsElite),
+          run.activeCombatModifier ?? 'none',
+          {
+            isLegendary: Boolean(run.activeIsLegendary),
+            isSecretBoss: Boolean(run.activeIsSecretBoss),
+            ...heroOpts,
+            worldEnemyHpMult: worldMods.enemyHpMult,
+            worldEnemyStartBlock: worldMods.enemyStartBlock,
+          }
+        );
+        persistSave({ ...save, activeRun: { ...run, activeCombatState: restored } });
+      }
+      setCombat(restored);
     }
     setScreen(run.currentScreen);
   };
@@ -433,8 +456,6 @@ export default function App() {
       discoveredEnemies: updatedEnemies,
       activeRun: nextRun,
     };
-    persistSave(nextSave);
-
     const heroOpts = getHeroCombatOptions(nextSave, nextRun.characterId);
     const worldMods = getRegionWorldModifiers(nextSave, nextRun.regionId);
     const baseCombat = initializeCombat(nextRun, encounterIds, isBoss, isElite, combatModifier, {
@@ -444,6 +465,7 @@ export default function App() {
       worldEnemyHpMult: worldMods.enemyHpMult,
       worldEnemyStartBlock: worldMods.enemyStartBlock,
     });
+    persistSave({ ...nextSave, activeRun: { ...nextRun, activeCombatState: { ...baseCombat, pendingVisualEvents: [] } } });
     setCombat(baseCombat);
     setScreen('COMBAT');
   };
@@ -727,6 +749,13 @@ export default function App() {
 
     if (!save.activeRun) return;
     const run = save.activeRun;
+    const persistedCombat: CombatState = { ...nextCombat, pendingVisualEvents: [] };
+
+    if (nextCombat.phase === 'VICTORY' || nextCombat.phase === 'DEFEAT') {
+      // Persist terminal state before the presentation delay. If the tab closes here,
+      // resume can finish the outcome instead of restarting the encounter.
+      persistSave({ ...save, activeRun: { ...run, hp: nextCombat.playerHp, activeCombatState: persistedCombat } });
+    }
 
     if (nextCombat.phase === 'VICTORY') {
       const finishDelay = Math.max(700, maxDelayMs + COMBAT_TIMING.VICTORY_PADDING_MS * speedMult);
@@ -783,6 +812,7 @@ export default function App() {
           ),
           currentScreen: 'REWARD',
           activeReward: reward,
+          activeCombatState: undefined,
           activeCombatEncounterIds: undefined,
           activeCombatModifier: undefined,
           activeIsLegendary: undefined,
@@ -860,6 +890,7 @@ export default function App() {
         const updatedRun: RunState = {
           ...run,
           hp: 0,
+          activeCombatState: undefined,
           turnsTakenTotal: run.turnsTakenTotal + nextCombat.turn,
         };
         const diffMult =
@@ -886,10 +917,13 @@ export default function App() {
           audioEngine.play('turn_start');
         }, lockMs);
       }
-      if (prevCombat.turn !== nextCombat.turn) {
-        // Keep activeRun HP synced on turn advance in case of browser refresh
-        updateActiveRun((r) => ({ ...r, hp: nextCombat.playerHp }));
-      }
+      // Persist every resolved player action and turn handoff, not just HP at turn
+      // boundaries. Combat calculations are synchronous; animation events are omitted.
+      updateActiveRun((r) => ({
+        ...r,
+        hp: nextCombat.playerHp,
+        activeCombatState: persistedCombat,
+      }));
     }
   };
 
