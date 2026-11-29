@@ -299,6 +299,17 @@ export function saveGameData(data: SaveDataV1): void {
 
 export function resetAllSaveData(): SaveDataV1 {
   const fresh = createDefaultSaveData();
+
+  // A deliberate full reset must remove the previous recovery point as well.
+  // Otherwise a later primary-save corruption could silently resurrect the
+  // progression the player explicitly chose to erase.
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(BACKUP_STORAGE_KEY);
+  } catch {
+    // Storage may be unavailable (for example, private browsing restrictions).
+  }
+
   saveGameData(fresh);
   return fresh;
 }
