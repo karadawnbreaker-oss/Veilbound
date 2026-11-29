@@ -133,9 +133,18 @@ function stringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }
 
+function isCardArray(value: unknown): boolean {
+  return Array.isArray(value) && value.every((card: unknown) =>
+    isRecord(card) && typeof card.uid === 'string' && typeof card.defId === 'string' &&
+    typeof card.upgraded === 'boolean'
+  );
+}
+
 function isRestorableCombatSnapshot(value: unknown): value is import('../types/game').CombatState {
   if (!isRecord(value)) return false;
   const state = value;
+  const validStatuses = (statuses: unknown) => isRecord(statuses) &&
+    Object.values(statuses).every((amount) => typeof amount === 'number' && Number.isFinite(amount));
   return (
     ['PLAYER_TURN', 'RESOLVING', 'ENEMY_TURN', 'VICTORY', 'DEFEAT'].includes(state.phase) &&
     Number.isFinite(state.turn) && state.turn >= 1 &&
@@ -144,16 +153,19 @@ function isRestorableCombatSnapshot(value: unknown): value is import('../types/g
     Number.isFinite(state.playerBlock) && state.playerBlock >= 0 &&
     Number.isFinite(state.energy) && state.energy >= 0 &&
     Number.isFinite(state.maxEnergy) && state.maxEnergy >= 0 &&
-    isRecord(state.playerStatuses) &&
-    Array.isArray(state.drawPile) && Array.isArray(state.hand) &&
-    Array.isArray(state.discardPile) && Array.isArray(state.exhaustPile) &&
+    validStatuses(state.playerStatuses) &&
+    isCardArray(state.drawPile) && isCardArray(state.hand) &&
+    isCardArray(state.discardPile) && isCardArray(state.exhaustPile) &&
     Array.isArray(state.enemies) && state.enemies.every((enemy: unknown) =>
       isRecord(enemy) && typeof enemy.uid === 'string' && typeof enemy.defId === 'string' &&
       Number.isFinite(enemy.hp) && Number.isFinite(enemy.maxHp) && enemy.maxHp > 0 &&
-      isRecord(enemy.statuses) && isRecord(enemy.intent)
+      enemy.hp >= 0 && enemy.hp <= enemy.maxHp && Number.isFinite(enemy.block) && enemy.block >= 0 &&
+      validStatuses(enemy.statuses) && isRecord(enemy.intent)
     ) &&
-    Array.isArray(state.companions) && Array.isArray(state.pendingVisualEvents) &&
-    Array.isArray(state.combatLog) && isRecord(state.activeTraps) === false &&
+    Array.isArray(state.companions) && state.companions.every((companion: unknown) =>
+      isRecord(companion) && typeof companion.uid === 'string' && typeof companion.defId === 'string'
+    ) && Array.isArray(state.pendingVisualEvents) && Array.isArray(state.combatLog) &&
+    state.combatLog.every((entry: unknown) => typeof entry === 'string') &&
     Array.isArray(state.activeTraps) && Array.isArray(state.activeReactions) &&
     Array.isArray(state.delayedEffects) && Array.isArray(state.activeTriggers)
   );
@@ -180,8 +192,16 @@ function isValidActiveRun(value: unknown): value is import('../types/game').RunS
     ) ||
     !Array.isArray(run.relics) || !run.relics.every((id: unknown) => typeof id === 'string') ||
     !isRecord(run.map) || !isRecord(run.map.nodes) ||
-    !Array.isArray(run.map.startNodeIds) || typeof run.map.bossNodeId !== 'string' ||
+    !Object.values(run.map.nodes).every((node: unknown) => isRecord(node) &&
+      typeof node.id === 'string' && typeof node.label === 'string' &&
+      Number.isFinite(node.row) && Number.isFinite(node.col) &&
+      Number.isFinite(node.xPct) && Number.isFinite(node.yPct) &&
+      Array.isArray(node.connections) && node.connections.every((id: unknown) => typeof id === 'string') &&
+      typeof node.visited === 'boolean' && typeof node.revealed === 'boolean') ||
+    !Array.isArray(run.map.startNodeIds) || !run.map.startNodeIds.every((id: unknown) => typeof id === 'string') ||
+    typeof run.map.bossNodeId !== 'string' ||
     typeof run.map.regionId !== 'string' || typeof run.map.seed !== 'string' ||
+    !(run.map.currentNodeId === null || typeof run.map.currentNodeId === 'string') ||
     !screens.includes(run.currentScreen) ||
     !Number.isFinite(run.turnsTakenTotal) || run.turnsTakenTotal < 0 ||
     !Number.isFinite(run.enemiesDefeated) || run.enemiesDefeated < 0 ||
