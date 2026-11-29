@@ -379,6 +379,16 @@ describe('save schema validation and preservation', () => {
     assert.equal(storage.getItem('veilbound_ashen_crown_save_backup'), futureBackup);
   });
 
+  it('preserves a future-version backup during an otherwise valid save', () => {
+    const current = createDefaultSaveData();
+    saveGameData(current);
+    const futureBackup = JSON.stringify({ ...createDefaultSaveData(), version: 4, futureField: 'keep' });
+    storage.setItem('veilbound_ashen_crown_save_backup', futureBackup);
+    saveGameData({ ...current, soulShards: 44 });
+    assert.equal(storage.getItem('veilbound_ashen_crown_save_backup'), futureBackup);
+    assert.equal(loadSaveData().soulShards, 44);
+  });
+
   it('refuses to downgrade or overwrite a future-version primary save', () => {
     const future = JSON.stringify({ ...createDefaultSaveData(), version: 2, futureField: { value: 99 } });
     const backup = JSON.stringify(createDefaultSaveData());
