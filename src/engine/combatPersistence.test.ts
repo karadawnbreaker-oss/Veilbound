@@ -58,6 +58,21 @@ describe('combat resolution invariants', () => {
     assert.equal(next.hand.length, 0);
   });
 
+  it('absorbs attack damage with enemy block before reducing HP', () => {
+    const { run, combat } = createCombat();
+    const strike = createCardInstance('strike');
+    const state = {
+      ...combat,
+      hand: [strike],
+      energy: 3,
+      enemies: combat.enemies.map((enemy) => ({ ...enemy, hp: 32, block: 3 })),
+      selectedEnemyUid: combat.enemies[0].uid,
+    };
+    const next = playCardFromHand(state, strike.uid, state.selectedEnemyUid, run);
+    assert.equal(next.enemies[0].block, 0);
+    assert.equal(next.enemies[0].hp, 29);
+  });
+
   it('applies block from a defensive card without spending extra energy', () => {
     const { run, combat } = createCombat();
     const defend = createCardInstance('defend');
