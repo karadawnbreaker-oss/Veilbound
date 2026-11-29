@@ -186,7 +186,9 @@ describe('save recovery and active combat persistence', () => {
     const previous = createDefaultSaveData();
     previous.soulShards = 123;
     saveGameData(previous);
+    storage.setItem('veilbound_ashen_crown_save_recovery', 'old damaged save');
     resetAllSaveData();
+    assert.equal(storage.getItem('veilbound_ashen_crown_save_recovery'), null);
     storage.setItem('veilbound_ashen_crown_save', '{broken json');
     assert.equal(loadSaveData().soulShards, 20);
   });
