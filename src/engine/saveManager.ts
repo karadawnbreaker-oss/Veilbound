@@ -197,6 +197,7 @@ function isValidActiveRun(value: unknown): value is import('../types/game').RunS
   if (run.activeCombatState !== undefined && !isRestorableCombatSnapshot(run.activeCombatState)) {
     // An invalid optional snapshot is discarded without sacrificing the otherwise valid run.
     run.activeCombatState = undefined;
+    saveLoadWarning = 'The expedition is intact, but its combat snapshot was damaged. The encounter may need to be restarted safely.';
   }
   if (run.activeReward !== undefined) {
     const reward = run.activeReward;
@@ -209,6 +210,7 @@ function isValidActiveRun(value: unknown): value is import('../types/game').RunS
         (reward.relicId !== undefined && typeof reward.relicId !== 'string')) {
       run.activeReward = undefined;
       if (run.currentScreen === 'REWARD') run.currentScreen = 'EXPEDITION_MAP';
+      saveLoadWarning = 'The saved reward choices were damaged. The expedition was recovered and returned to its map.';
     }
   }
   if (run.currentScreen === 'SHOP' &&
@@ -216,18 +218,21 @@ function isValidActiveRun(value: unknown): value is import('../types/game').RunS
        !Number.isFinite(run.activeShop.healPrice) || !Number.isFinite(run.activeShop.removeCardPrice))) {
     run.activeShop = undefined;
     run.currentScreen = 'EXPEDITION_MAP';
+    saveLoadWarning = 'The saved shop inventory was damaged. The expedition was returned to its map.';
   }
   if (run.currentScreen === 'TREASURE' &&
       (!isRecord(run.activeTreasure) || typeof run.activeTreasure.isHidden !== 'boolean' ||
        !Number.isFinite(run.activeTreasure.gold) || !Number.isFinite(run.activeTreasure.shards))) {
     run.activeTreasure = undefined;
     run.currentScreen = 'EXPEDITION_MAP';
+    saveLoadWarning = 'The saved treasure payload was damaged. The expedition was returned to its map.';
   }
   if (['SHRINE', 'LIBRARY', 'CAMP', 'COMPANION_ENCOUNTER', 'CURSED_ALTAR', 'CROSSROADS', 'RARE_ENCOUNTER'].includes(run.currentScreen) &&
       (!isRecord(run.activeLocation) || typeof run.activeLocation.title !== 'string' ||
        typeof run.activeLocation.description !== 'string')) {
     run.activeLocation = undefined;
     run.currentScreen = 'EXPEDITION_MAP';
+    saveLoadWarning = 'The saved encounter location was damaged. The expedition was returned to its map.';
   }
   if (run.currentScreen === 'EVENT' && typeof run.activeEventId !== 'string') {
     run.currentScreen = 'EXPEDITION_MAP';
